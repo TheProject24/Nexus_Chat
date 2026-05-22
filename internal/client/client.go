@@ -134,7 +134,7 @@ func (c *Client) ReadPump() {
 		// Note: Depending on further handling, this payload can be broadcasted or processed.
 		var frame IncomingFrame
 		if err := json.Unmarshal(message, &frame); err != nil {
-			slog.Warn("Rejected invalid JSON protocol frame", "client_id", c.id, "error", err)
+			slog.Warn("Rejected invalid JSON protocol frame", "client_id", c.ID, "error", err)
 			c.sendError("INVALID_JSON", "Frame payload cannot be parsed as JSON", "")
 			continue
 		}
@@ -159,13 +159,13 @@ func (c *Client) ReadPump() {
 					"client_id", c.ID, "attempted_room", frame.Room,
 				)
 
-				c.SendError("NOT_IN_ROOM", "Client sends message to a room they have not joined", frame.Room)
+				c.sendError("NOT_IN_ROOM", "Client sends message to a room they have not joined", frame.Room)
 				continue
 			}
 
 			if len(frame.Body) > 2048 {
 				slog.Warn("Intecepted payload exceeding standard bounds", "client_id", c.ID, "len", len(frame.Body))
-				s.SendError("BODY_TOO_LONG", "body exceeds 2048 characeters", frame.Room)
+				c.sendError("BODY_TOO_LONG", "body exceeds 2048 characeters", frame.Room)
 				continue
 			}
 
@@ -234,9 +234,22 @@ func (c *Client) sendError(code, message, room string) {
 	})
 
 	select {
-	case c.send <- errPayload:
+	case c.Send <- errPayload:
 	default:
 		slog.Error("Forcing client disconnection due to dead write pump buffer bottleneck", "client_id", c.ID)
+		close(c.Send)
+	}
+}
+
+func (c *Client) sendPong() {
+	pongPayload, _ := json.Marshal(map[string]string{
+		"type": "pong",
+	})
+
+	select {
+	case c.Send <- pongPayload:
+	default:
+		slog.Error("Forcing client disconnection due to dead write pump buffer bottleneck (pong drop)", "client_id", c.ID)
 		close(c.Send)
 	}
 }
