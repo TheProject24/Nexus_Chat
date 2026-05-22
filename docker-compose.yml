@@ -1,0 +1,25 @@
+version: "3.8"
+
+services:
+  # Service 1: Our Custom Rust Engine Core
+  titan_kv:
+    build:
+      context: ./titan_kv
+    container_name: titan_kv_core
+    ports:
+      - "6379:6379" # Allows you to still inspect it from your host machine using titan-cli
+    restart: always
+
+  # Service 2: Our Go WebSocket Gateway
+  nexus_chat:
+    build:
+      context: ./nexus-chat
+    container_name: nexus_chat_gateway
+    ports:
+      - "8080:8080" # Exposes the websocket gateway to the real world
+    environment:
+      - PORT=8080
+      - TITAN_KV_ADDR=titan_kv:6379 # The magic key! Docker Internal DNS Link.
+    depends_on:
+      - titan_kv
+    restart: always
