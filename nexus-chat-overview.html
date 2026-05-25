@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexus Chat Overview</title>
+  <style>
+    :root {
+      --bg: #07111f;
+      --bg-soft: #0f1b2e;
+      --panel: rgba(10, 20, 36, 0.78);
+      --panel-strong: rgba(12, 24, 44, 0.92);
+      --text: #eff6ff;
+      --muted: #9eb3c9;
+      --line: rgba(148, 163, 184, 0.18);
+      --blue: #4cc9f0;
+      --cyan: #8be9fd;
+      --teal: #2dd4bf;
+      --gold: #ffd166;
+      --rose: #ff6b6b;
+      --glow: 0 24px 80px rgba(76, 201, 240, 0.18);
+      --radius: 24px;
+      --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+      --sans: "Space Grotesk", "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--text);
+      background:
+        radial-gradient(circle at 20% 20%, rgba(76, 201, 240, 0.15), transparent 28%),
+        radial-gradient(circle at 80% 0%, rgba(45, 212, 191, 0.14), transparent 24%),
+        radial-gradient(circle at 50% 100%, rgba(255, 209, 102, 0.12), transparent 20%),
+        linear-gradient(180deg, #040b15 0%, #081221 52%, #0a1729 100%);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    body::before,
+    body::after {
+      content: "";
+      position: fixed;
+      inset: auto;
+      width: 38rem;
+      height: 38rem;
+      border-radius: 999px;
+      filter: blur(80px);
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.2;
+    }
+
+    body::before {
+      top: -10rem;
+      right: -8rem;
+      background: #1785d7;
+    }
+
+    body::after {
+      bottom: -14rem;
+      left: -12rem;
+      background: #0ea5a4;
+    }
+
+    .shell {
+      position: relative;
+      z-index: 1;
+      width: min(1180px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 28px 0 80px;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 18px;
+      margin-top: 8px;
+      border: 1px solid var(--line);
+      background: rgba(7, 17, 31, 0.45);
+      backdrop-filter: blur(14px);
+      border-radius: 999px;
+      position: sticky;
+      top: 16px;
+      z-index: 5;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 14px;
+      background:
+        conic-gradient(from 220deg, #4cc9f0, #2dd4bf, #ffd166, #4cc9f0);
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.08), var(--glow);
+      position: relative;
+    }
+
+    .brand-mark::after {
+      content: "";
+      position: absolute;
+      inset: 8px;
+      border-radius: 10px;
+      background: #091425;
+    }
+
+    .nav {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .nav a,
+    .button {
+      color: var(--text);
+      text-decoration: none;
+      border: 1px solid var(--line);
+      padding: 10px 14px;
+      border-radius: 999px;
+      font-size: 0.92rem;
+      background: rgba(255, 255, 255, 0.03);
+      transition: transform 180ms ease, border-color 180ms ease, background 180ms ease;
+    }
+
+    .nav a:hover,
+    .button:hover,
+    .tab.active {
+      transform: translateY(-1px);
+      border-color: rgba(76, 201, 240, 0.45);
+      background: rgba(76, 201, 240, 0.1);
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 24px;
+      padding: 52px 0 28px;
+      align-items: end;
+    }
+
+    .hero-card,
+    .panel,
+    .stat,
+    .diagram,
+    .code-card,
+    .accordion-item {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(14px);
+      border-radius: var(--radius);
+      box-shadow: var(--glow);
+    }
+
+    .hero-card {
+      padding: 34px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      inset: auto -80px -100px auto;
+      width: 220px;
+      height: 220px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(76, 201, 240, 0.28), transparent 62%);
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.14em;
+      font-size: 0.76rem;
+      margin-bottom: 16px;
+    }
+
+    .eyebrow::before {
+      content: "";
+      width: 28px;
+      height: 1px;
+      background: currentColor;
+    }
+
+    h1, h2, h3 {
+      margin: 0;
+      line-height: 1.02;
+    }
+
+    h1 {
+      font-size: clamp(2.8rem, 7vw, 5.8rem);
+      letter-spacing: -0.05em;
+    }
+
+    h2 {
+      font-size: clamp(1.6rem, 3vw, 2.6rem);
+      letter-spacing: -0.04em;
+    }
+
+    h3 {
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    p {
+      color: var(--muted);
+      line-height: 1.7;
+      margin: 0;
+    }
+
+    .hero-copy {
+      margin-top: 18px;
+      max-width: 60ch;
+      font-size: 1.02rem;
+    }
+
+    .hero-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 24px;
+    }
+
+    .button.primary {
+      background: linear-gradient(135deg, rgba(76, 201, 240, 0.24), rgba(45, 212, 191, 0.22));
+      border-color: rgba(76, 201, 240, 0.35);
+    }
+
+    .hero-side {
+      display: grid;
+      gap: 16px;
+    }
+
+    .stat {
+      padding: 20px 22px;
+    }
+
+    .stat .value {
+      font-size: 2rem;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      margin-top: 8px;
+    }
+
+    .section {
+      padding-top: 36px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: end;
+      justify-content: space-between;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+
+    .grid {
+      display: grid;
+      gap: 18px;
+    }
+
+    .grid.two {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .grid.three {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .panel {
+      padding: 22px;
+    }
+
+    .list {
+      display: grid;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .list div {
+      padding: 12px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(255,255,255,0.025);
+    }
+
+    .list strong {
+      color: var(--text);
+    }
+
+    .diagram {
+      padding: 24px;
+      overflow: hidden;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+      align-items: center;
+      margin-top: 10px;
+    }
+
+    .node {
+      position: relative;
+      min-height: 138px;
+      border-radius: 22px;
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02));
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+    }
+
+    .node::after {
+      content: "";
+      position: absolute;
+      inset: auto 14px 14px auto;
+      width: 54px;
+      height: 54px;
+      border-radius: 16px;
+      background: radial-gradient(circle, rgba(76,201,240,0.26), transparent 65%);
+    }
+
+    .node small {
+      color: var(--cyan);
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+    }
+
+    .arrow {
+      height: 2px;
+      background: linear-gradient(90deg, rgba(76, 201, 240, 0.2), rgba(76, 201, 240, 0.95), rgba(45, 212, 191, 0.2));
+      position: relative;
+      overflow: hidden;
+      border-radius: 999px;
+    }
+
+    .arrow::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: -30%;
+      width: 30%;
+      height: 8px;
+      border-radius: 999px;
+      transform: translateY(-50%);
+      background: rgba(255,255,255,0.9);
+      filter: blur(2px);
+      animation: stream 3.4s linear infinite;
+    }
+
+    @keyframes stream {
+      to { left: 110%; }
+    }
+
+    .tabs {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .tab {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.03);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 10px 14px;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: block;
+      animation: reveal 240ms ease;
+    }
+
+    @keyframes reveal {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .code-card {
+      overflow: hidden;
+    }
+
+    .code-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    pre {
+      margin: 0;
+      padding: 18px;
+      overflow: auto;
+      color: #d9f2ff;
+      font-family: var(--mono);
+      font-size: 0.92rem;
+      line-height: 1.65;
+      background: rgba(3, 9, 18, 0.52);
+    }
+
+    code {
+      font-family: var(--mono);
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin-top: 16px;
+    }
+
+    .pulse {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--teal);
+      box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.7);
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      70% { box-shadow: 0 0 0 12px rgba(45, 212, 191, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(45, 212, 191, 0); }
+    }
+
+    .accordion {
+      display: grid;
+      gap: 12px;
+    }
+
+    .accordion-item {
+      overflow: hidden;
+    }
+
+    .accordion-button {
+      width: 100%;
+      border: 0;
+      color: var(--text);
+      background: transparent;
+      text-align: left;
+      padding: 18px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    .accordion-content {
+      display: none;
+      padding: 0 20px 20px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+
+    .accordion-item.open .accordion-content {
+      display: block;
+    }
+
+    .footer {
+      margin-top: 42px;
+      padding: 22px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      text-align: center;
+    }
+
+    @media (max-width: 1024px) {
+      .hero,
+      .grid.two,
+      .grid.three,
+      .flow {
+        grid-template-columns: 1fr;
+      }
+
+      .arrow {
+        height: 28px;
+        width: 2px;
+        margin: 0 auto;
+      }
+
+      .arrow::after {
+        top: -30%;
+        left: 50%;
+        width: 8px;
+        height: 30%;
+        transform: translateX(-50%);
+        animation: streamVertical 3.4s linear infinite;
+      }
+
+      @keyframes streamVertical {
+        to { top: 110%; }
+      }
+
+      .topbar {
+        border-radius: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>NEXUS CHAT</div>
+      </div>
+      <nav class="nav">
+        <a href="#system">System</a>
+        <a href="#protocol">Protocol</a>
+        <a href="#files">Files</a>
+        <a href="#gaps">Gaps</a>
+      </nav>
+    </div>
+
+    <section class="hero">
+      <div class="hero-card">
+        <div class="eyebrow">Codebase Overview</div>
+        <h1>Realtime chat gateway, grounded in the code that actually exists.</h1>
+        <p class="hero-copy">
+          Nexus Chat is a Go WebSocket service with named rooms, Redis-compatible pub/sub,
+          and room history replay. This page mirrors the repository's current implementation,
+          not the more aspirational product narrative.
+        </p>
+        <div class="hero-actions">
+          <a class="button primary" href="#system">Explore the system</a>
+          <a class="button" href="#gaps">See current gaps</a>
+        </div>
+        <div class="status">
+          <span class="pulse"></span>
+          <span>Documented against repository state as inspected on 2026-05-25</span>
+        </div>
+      </div>
+
+      <div class="hero-side">
+        <div class="stat">
+          <div class="eyebrow">Entrypoint</div>
+          <div class="value">`cmd/server/main.go`</div>
+          <p>Bootstraps HTTP routes, validates backend reachability, and starts the hub loop.</p>
+        </div>
+        <div class="stat">
+          <div class="eyebrow">Core Flow</div>
+          <div class="value">Join -> Replay -> Publish -> Fan-out</div>
+          <p>Room history is replayed from `history:&lt;room&gt;`, then new frames propagate through pub/sub.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="system">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">System Map</div>
+          <h2>How the runtime moves data</h2>
+        </div>
+        <p>The gateway serializes room state in a single hub loop and outsources cross-room distribution to a Redis-compatible backend.</p>
+      </div>
+
+      <div class="diagram">
+        <div class="flow">
+          <div class="node">
+            <small>Step 1</small>
+            <h3>Client</h3>
+            <p>Sends JSON frames to `ws://host:8080/ws`.</p>
+          </div>
+          <div class="arrow"></div>
+          <div class="node">
+            <small>Step 2</small>
+            <h3>ReadPump</h3>
+            <p>Parses join, leave, ping, or generic room event frames.</p>
+          </div>
+          <div class="arrow"></div>
+          <div class="node">
+            <small>Step 3</small>
+            <h3>Hub + Backend</h3>
+            <p>Publishes to room channel and stores payload in `history:&lt;room&gt;`.</p>
+          </div>
+        </div>
+        <div class="flow" style="margin-top: 14px;">
+          <div class="node">
+            <small>Step 4</small>
+            <h3>Subscriber</h3>
+            <p>Room subscriber goroutine reads backend pub/sub messages.</p>
+          </div>
+          <div class="arrow"></div>
+          <div class="node">
+            <small>Step 5</small>
+            <h3>TitanMessages</h3>
+            <p>Hub fans out the raw payload to all connected clients in that room.</p>
+          </div>
+          <div class="arrow"></div>
+          <div class="node">
+            <small>Step 6</small>
+            <h3>WritePump</h3>
+            <p>Flushes text frames and periodic WebSocket pings.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid three" style="margin-top: 18px;">
+        <div class="panel">
+          <h3>Implemented</h3>
+          <div class="list">
+            <div><strong>`/ws`</strong><br />WebSocket upgrade endpoint.</div>
+            <div><strong>`/health`</strong><br />Backend status plus active room and client counts.</div>
+            <div><strong>`/rooms`</strong><br />Room names with current client counts.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Connection Semantics</h3>
+          <div class="list">
+            <div><strong>Client ID</strong><br />Random `user_xxxx` identifier per socket.</div>
+            <div><strong>Outbound buffer</strong><br />Buffered `Send` channel with forced disconnect on saturation.</div>
+            <div><strong>Keepalive</strong><br />Server pings clients and extends read deadlines on pong.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Data Persistence</h3>
+          <div class="list">
+            <div><strong>Publish</strong><br />Room payloads are sent to backend channel named after the room.</div>
+            <div><strong>History</strong><br />`LPUSH` and `LTRIM` keep a rolling 50-message window.</div>
+            <div><strong>Replay</strong><br />Joining clients receive stored room history newest-last.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="protocol">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Protocol</div>
+          <h2>Frames accepted by the current server</h2>
+        </div>
+        <p>`body` is `json.RawMessage`, so application events can carry arbitrary valid JSON.</p>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Protocol Examples">
+        <button class="tab active" data-tab="join">Join</button>
+        <button class="tab" data-tab="message">Publish</button>
+        <button class="tab" data-tab="ping">Ping</button>
+        <button class="tab" data-tab="error">Error</button>
+      </div>
+
+      <div class="tab-panel active" id="tab-join">
+        <div class="code-card">
+          <div class="code-head">
+            <span>Join a room</span>
+            <span>Client -> Server</span>
+          </div>
+          <pre><code>{
+  "type": "join",
+  "room": "general"
+}</code></pre>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tab-message">
+        <div class="code-card">
+          <div class="code-head">
+            <span>Publish any room event</span>
+            <span>Client -> Server</span>
+          </div>
+          <pre><code>{
+  "type": "message",
+  "room": "general",
+  "body": {
+    "text": "hello",
+    "kind": "chat"
+  },
+  "message_id": "8c34d03c-4fa1-4a2f-a7b6-9eb0c4bafddd"
+}</code></pre>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tab-ping">
+        <div class="grid two">
+          <div class="code-card">
+            <div class="code-head">
+              <span>Client ping</span>
+              <span>Client -> Server</span>
+            </div>
+            <pre><code>{
+  "type": "ping"
+}</code></pre>
+          </div>
+          <div class="code-card">
+            <div class="code-head">
+              <span>Server pong</span>
+              <span>Server -> Client</span>
+            </div>
+            <pre><code>{
+  "type": "pong"
+}</code></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="tab-error">
+        <div class="code-card">
+          <div class="code-head">
+            <span>Error frame</span>
+            <span>Server -> Client</span>
+          </div>
+          <pre><code>{
+  "type": "error",
+  "code": "NOT_IN_ROOM",
+  "message": "Client attempting to broadcast to a room they have not joined",
+  "room": "general"
+}</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="files">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Codebase</div>
+          <h2>The files that matter most</h2>
+        </div>
+        <p>This repository is small enough that the execution path is easy to trace end to end.</p>
+      </div>
+
+      <div class="grid two">
+        <div class="panel">
+          <h3>`cmd/server/main.go`</h3>
+          <div class="list">
+            <div>Reads `PORT` and `TITAN_KV_ADDR`.</div>
+            <div>Pings the backend before serving traffic.</div>
+            <div>Registers `/health`, `/rooms`, and `/ws`.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>`internal/client/client.go`</h3>
+          <div class="list">
+            <div>Owns WebSocket upgrade policy and client lifecycle.</div>
+            <div>Parses `IncomingFrame` and routes actions to the hub.</div>
+            <div>Enforces a 4096-byte body ceiling.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>`internal/client/hub.go`</h3>
+          <div class="list">
+            <div>Maintains room membership maps.</div>
+            <div>Publishes messages and persists recent room history.</div>
+            <div>Serves internal state to `/health` and `/rooms`.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>`tester.html`</h3>
+          <div class="list">
+            <div>Simple browser GUI for connect, join, leave, and send.</div>
+            <div>Useful for manual protocol verification.</div>
+            <div>Tracks locally generated `message_id` values to suppress self-echo visually.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="gaps">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Current Gaps</div>
+          <h2>What the docs should not hide</h2>
+        </div>
+        <p>These are not theoretical. They are visible from the repository as it stands now.</p>
+      </div>
+
+      <div class="accordion">
+        <div class="accordion-item open">
+          <button class="accordion-button">
+            <span>Container assets are out of sync with the source tree</span>
+            <span>01</span>
+          </button>
+          <div class="accordion-content">
+            `docker-compose.yml` references `./titan_kv` and `./nexus-chat`, but those directories are not present here. The `Dockerfile` also builds `main.go` from the repository root even though the actual entrypoint lives under `cmd/server/main.go`.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-button">
+            <span>The backend is external to this repository</span>
+            <span>02</span>
+          </button>
+          <div class="accordion-content">
+            The gateway expects a Redis-compatible server through `TITAN_KV_ADDR`. The code calls `Ping`, `Publish`, `Subscribe`, `LRange`, `LPush`, and `LTrim` via `go-redis`, but the Titan KV implementation itself is not included in this repo.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-button">
+            <span>Security and cleanup are still permissive or incomplete</span>
+            <span>03</span>
+          </button>
+          <div class="accordion-content">
+            `CheckOrigin` currently accepts all origins. Also, the normal unregister path removes empty rooms from the `Rooms` map but does not cancel and delete the corresponding room subscription context.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-button">
+            <span>Verification is limited in this environment</span>
+            <span>04</span>
+          </button>
+          <div class="accordion-content">
+            This documentation was cross-checked against source inspection. A full `go build ./...` could not be completed inside the sandbox because dependency downloads are blocked without network access.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer">
+      Nexus Chat overview page. Built to explain the program, the codebase, and the current repository state in one place.
+    </div>
+  </div>
+
+  <script>
+    const tabs = document.querySelectorAll(".tab");
+    const panels = document.querySelectorAll(".tab-panel");
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        tabs.forEach((item) => item.classList.remove("active"));
+        panels.forEach((panel) => panel.classList.remove("active"));
+        tab.classList.add("active");
+        document.getElementById(`tab-${tab.dataset.tab}`).classList.add("active");
+      });
+    });
+
+    document.querySelectorAll(".accordion-button").forEach((button) => {
+      button.addEventListener("click", () => {
+        button.parentElement.classList.toggle("open");
+      });
+    });
+  </script>
+</body>
+</html>

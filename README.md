@@ -1,90 +1,95 @@
 <div align="center">
-  <img src="https://img.shields.io/badge/Status-Active-success?style=for-the-badge" alt="Status" />
-  <img src="https://img.shields.io/badge/Go-1.23-00ADD8?style=for-the-badge&logo=go" alt="Go Version" />
-  <img src="https://img.shields.io/badge/Rust-Titan_KV-DEA584?style=for-the-badge&logo=rust" alt="Rust" />
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker" alt="Docker" />
-  
-  <h1>🌌 Nexus Chat</h1>
-  <p><b>A State-of-the-Art, High-Performance WebSocket Gateway & Pub/Sub Chat Engine</b></p>
+  <img src="https://img.shields.io/badge/Status-Work_in_Progress-1f6feb?style=for-the-badge" alt="Status" />
+  <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go" alt="Go Version" />
+  <img src="https://img.shields.io/badge/WebSocket-Gorilla-111111?style=for-the-badge" alt="WebSocket" />
+  <img src="https://img.shields.io/badge/Redis_API-go--redis-red?style=for-the-badge&logo=redis" alt="Redis API" />
+
+  <h1>Nexus Chat</h1>
+  <p><b>Multi-room WebSocket chat gateway in Go with Redis-compatible pub/sub and room history.</b></p>
 </div>
 
-<br />
+`Nexus Chat` is a Go server that accepts WebSocket clients, lets them join named rooms, publishes room events through a Redis-compatible backend, and replays recent room history when a client joins.
 
-Welcome to **Nexus Chat**, an investor-ready, highly-concurrent systems engineering project demonstrating production-grade event-driven architecture.
+The codebase currently contains the Go gateway and a browser tester. The external message store is expected to be reachable through `TITAN_KV_ADDR`, but the Titan KV source is not present in this repository.
 
-Nexus Chat isn't just another messaging abstraction—it is a purpose-built, bare-metal integration using two distinct technologies working in perfect synchronization: a **Go-powered WebSocket Gateway** handling thousands of localized connections and **Titan KV**, a custom high-octane Rust-based Key-Value store acting as the persistent pub/sub messaging backbone.
+## Current State
 
----
+What is implemented today:
 
-## 🚀 The Differentiator
+- WebSocket endpoint at `/ws`
+- Room join and leave flow
+- Broadcast of room-scoped JSON frames through Redis pub/sub
+- Replay of the last 50 room messages on join
+- Health endpoint at `/health`
+- Room summary endpoint at `/rooms`
+- Browser test client in `tester.html`
 
-Nexus Chat heavily diverges from typical "hello-world" socket apps by deliberately replacing off-the-shelf message brokers (Kafka, RabbitMQ, traditional Redis) with **Titan KV**—a highly tailored, RESP-compatible messaging store built from scratch in Rust. This end-to-end stack ownership demonstrates profound mastery of networked systems, real estate optimizations, concurrent data routing, and multi-service orchestration.
+What is important to know before running it:
 
----
+- The gateway expects a Redis-compatible server at `127.0.0.1:6379` by default.
+- `docker-compose.yml` and `Dockerfile` are out of sync with the current repository layout.
+- The current WebSocket upgrader allows all origins.
+- Any frame type other than `join`, `leave`, or `ping` is treated as a room event and published if the client already joined that room.
 
-## ✨ Core Features
+## Repository Layout
 
-- ⚡ **Idiomatic Go Concurrency**: Deep leveraging of Goroutines, non-blocking channels, and the "Hub" pattern to process concurrent connections without global mutex bottlenecks.
-- 📦 **Titan KV Integration**: A meticulously bound connection to a Rust-based, RESP-speaking KV engine processing high-throughput `PUBLISH`, `SUBSCRIBE`, and decoupled historical messaging events.
-- 🚪 **Dynamic Multi-Room Scaling**: Ephemeral chat room generation dynamically reacting to client intents. Join, leave, or securely broadcast isolation per-namespace.
-- 🛡️ **Defensive Engineering via Backpressure**: Send-buffers enforcing active disconnects on "slow consumer" peers, preventing single malicious actors from halting the pub/sub loop.
-- 🐳 **Containerized & Reproducible**: Bundled into an ultra-lean Alpine Docker artifact alongside Titan KV. Deploy globally in exactly one command: `docker-compose up`.
-- 📡 **Built-In Telemetry & Health Diagnostics**: Fully self-aware gateway with `HTTP 200 /health` checks and real-time room topography via `/rooms`.
+```text
+.
+├── cmd/server/main.go          # HTTP server and WebSocket entrypoint
+├── internal/client/client.go   # WebSocket client lifecycle
+├── internal/client/hub.go      # Room state, pub/sub fan-out, history replay
+├── tester.html                 # Manual browser-based tester
+├── Dockerfile                  # Present, but currently mismatched to source layout
+├── docker-compose.yml          # Present, but references missing directories
+└── prd.txt                     # Product requirements draft
+```
 
----
-
-## 🏗️ System Architecture
-
-Nexus is modeled as a two-tier microservice:
-
-1. **The Gateway (Go)**: Upgrades standard HTTP connections to WebSockets, spinning up isolated Read/Write pumps per client. It centralizes cross-room event distributions inside a single monolithic Hub routing loop.
-2. **The Backbone (Rust/Titan KV)**: Persists long-tailed chat history and maps pub-sub fanouts dynamically. Whenever a user enters a previously untouched room, a Go subscription pipeline establishes a long-polling sink from Titan KV.
+## Architecture
 
 ```mermaid
 graph TD
-    Client1[Client A: websocat] -->|ws:// JSON| GoGW(Go WebSocket Gateway)
-    Client2[Client B: Next.js UI] -->|ws:// JSON| GoGW
+    A[WebSocket Client] -->|JSON frames| B[/ws]
+    B --> C[Client ReadPump]
+    C --> D[Hub.Register / Hub.Unregister / Hub.Broadcast]
+    D --> E[(Redis-compatible backend)]
+    E --> F[Room subscriber goroutine]
+    F --> G[Hub.TitanMessages]
+    G --> H[Client WritePump]
+    H --> A
 
-    subgraph Go Gateway Container
-        GoGW -->|Upgrade| ReadPump(Read Pump: routine)
-        GoGW -->|Broadcast| Hub(Central Hub Router)
-        Hub -->|Push| WritePump(Write Pump: routine)
-    end
-
-    Hub -->|PUBLISH room:general| Titan(Titan KV)
-    Titan -->|SUBSCRIBE room:general| Hub
-
-    subgraph Titan KV Container (Rust)
-        Titan(Titan KV TCP socket :6379)
-    end
+    I[/health] --> D
+    J[/rooms] --> D
 ```
 
----
+## Runtime Behavior
 
-## 🛠️ Getting Started
+### Connection Model
 
-### Prerequisites
+- Each WebSocket connection becomes a `Client`.
+- Every client gets:
+  - a generated `user_xxxx` identifier
+  - a buffered outbound `Send` channel
+  - a local map of joined rooms
+- Two goroutines are started per client:
+  - `ReadPump()` for inbound frames
+  - `WritePump()` for outbound frames and keepalive pings
 
-- Docker and Docker Compose (v3.8+)
-- Or Go 1.23+ if running strictly bare-metal without Titan KV bridging.
+### Hub Model
 
-### Universal Launch (Recommended)
+- `Hub.Run()` is the single serialized event loop for room membership and message flow.
+- A room is created lazily on first join.
+- The first join to a room starts a Redis subscription goroutine for that room.
+- On join, the server loads up to 50 stored messages from `history:<room>` and sends them to the new client.
+- On publish, the server:
+  - sends the payload to the backend pub/sub channel named after the room
+  - stores the payload in `history:<room>`
+  - trims history to 50 entries
 
-Boot the entire distributed system locally in sub-seconds:
+## WebSocket Protocol
 
-```bash
-$ docker-compose up --build -d
-```
+The gateway expects UTF-8 JSON frames.
 
-Nexus Chat will be actively streaming over port `8080`, and Titan KV handles bridging over `6379`.
-
----
-
-## 📖 The Protocol (WebSocket JSON Framing)
-
-All communication through the WS pipe expects strict UTF-8 encoded, well-formatted JSON boundaries to prevent malformed traffic attacks.
-
-#### 1. Joining a Room
+### Join a Room
 
 ```json
 {
@@ -93,61 +98,154 @@ All communication through the WS pipe expects strict UTF-8 encoded, well-formatt
 }
 ```
 
-#### 2. Sending a Message
+### Leave a Room
 
 ```json
 {
-  "type": "message",
-  "room": "general",
-  "body": "State-of-the-art systems design right here."
-}
-```
-
-#### 3. Client Receives Broadcast
-
-```json
-{
-  "type": "message",
-  "room": "general",
-  "body": "State-of-the-art systems design right here.",
-  "timestamp": "..."
-}
-```
-
-#### 4. Error Responses
-
-Nexus is strictly fault-tolerant. Invalid layouts securely kick back an isolation error frame:
-
-```json
-{
-  "type": "error",
-  "code": "BODY_TOO_LONG",
-  "message": "body exceeds 2048 characters",
+  "type": "leave",
   "room": "general"
 }
 ```
 
----
+### Send a Room Event
 
-## 🚦 System API Endpoints
+Any non-`join` / non-`leave` / non-`ping` type is treated as a publishable room event.
 
-Alongside `ws://`, the Gateway serves localized REST monitoring hooks:
+```json
+{
+  "type": "message",
+  "room": "general",
+  "body": "hello from nexus chat",
+  "message_id": "optional-client-id"
+}
+```
 
-| Method | Endpoint  | Purpose                                                                     |
-| ------ | --------- | --------------------------------------------------------------------------- |
-| `GET`  | `/health` | Ensures Go is connected to Rust and returns active footprint mapping.       |
-| `GET`  | `/rooms`  | Iterates the localized internal maps mapping Client capacities per channel. |
-| `GET`  | `/ws`     | The Upgrade interceptor entry point.                                        |
+Notes:
 
----
+- `body` is parsed as raw JSON, so it can be a string, object, array, or other valid JSON value.
+- The raw incoming frame is what gets published and stored.
+- The client must already be in the room or the server returns an error frame.
 
-## 🔬 Deep Dive: The Data Flow Security
+### Ping / Pong
 
-- **Concurrent Hub Mapping:** The hub serializes requests. Concurrent map writes are lethal in Go; Nexus handles this by pipelining map additions/removals into sequential `<-register` and `<-unregister` channel reads safely abstracted off the global goroutine context.
-- **Leak Mitigation Cleanup:** Once a room is barren (zero overlapping connected sockets), Nexus identifies the namespace waste and instantly dispatches a `context.Context` cancel, severing the subscription string mapped to Titan, preventing localized RAM swelling.
+Client:
 
----
+```json
+{
+  "type": "ping"
+}
+```
 
-<div align="center">
-  <i>Built with high-performance discipline. Ready for massive scale.</i>
-</div>
+Server:
+
+```json
+{
+  "type": "pong"
+}
+```
+
+### Error Frames
+
+Example:
+
+```json
+{
+  "type": "error",
+  "code": "NOT_IN_ROOM",
+  "message": "Client attempting to broadcast to a room they have not joined",
+  "room": "general"
+}
+```
+
+Current error codes in code:
+
+- `INVALID_JSON`
+- `MISSING_ROOM`
+- `NOT_IN_ROOM`
+- `BODY_TOO_LONG`
+
+## HTTP Endpoints
+
+| Method | Path      | Purpose |
+| ------ | --------- | ------- |
+| `GET`  | `/ws`     | WebSocket upgrade endpoint |
+| `GET`  | `/health` | Returns gateway status, backend reachability, active room count, active client count |
+| `GET`  | `/rooms`  | Returns room names and connected client counts |
+
+### Example `/health` Response
+
+```json
+{
+  "status": "ok",
+  "titan_kv": "connected",
+  "active_rooms": 2,
+  "active_clients": 5
+}
+```
+
+### Example `/rooms` Response
+
+```json
+{
+  "rooms": [
+    { "name": "general", "clients": 3 },
+    { "name": "random", "clients": 2 }
+  ]
+}
+```
+
+## Running Locally
+
+### 1. Start a Redis-compatible backend
+
+The server uses the Redis protocol through `github.com/redis/go-redis/v9`. If Titan KV implements that surface, point the gateway at it. Plain Redis should also satisfy the current code path.
+
+Default backend address:
+
+```bash
+127.0.0.1:6379
+```
+
+### 2. Start the gateway
+
+```bash
+go run ./cmd/server
+```
+
+Optional environment variables:
+
+```bash
+PORT=8080
+TITAN_KV_ADDR=127.0.0.1:6379
+```
+
+### 3. Open the tester
+
+Use [`tester.html`](./tester.html) in a browser and connect to:
+
+```text
+ws://localhost:8080/ws
+```
+
+## Design Notes
+
+The code has a few strong implementation choices worth preserving:
+
+- Single hub event loop avoids concurrent map mutation in room state.
+- Buffered outbound channels provide basic backpressure isolation.
+- Room history replay gives new clients immediate context.
+- Health and room inspection endpoints make local debugging simpler.
+
+## Known Gaps
+
+These are part of the program's current state and should be treated as active follow-up work:
+
+- `docker-compose.yml` references `./titan_kv` and `./nexus-chat`, which do not exist in this repository.
+- `Dockerfile` builds `main.go` from the repo root, but the actual entrypoint is `cmd/server/main.go`.
+- `CheckOrigin` currently returns `true` for every request.
+- Empty-room cleanup in the normal unregister path removes the room map entry, but does not cancel and remove the corresponding subscriber context.
+- There are no tests in the repository yet.
+
+## Companion HTML Guide
+
+A richer interactive project guide is included at [`nexus-chat-overview.html`](./nexus-chat-overview.html). It covers the same system details with architecture visuals, protocol walkthroughs, and current-state callouts.
