@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nexus Chat Tester</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f4f4f5;
+            color: #333;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .panel {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            margin-bottom: 20px;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 600;
+        }
+        input[type="text"] {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #00ADD8;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #0095b6;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .flex {
+            display: flex;
+            gap: 10px;
+        }
+        #logs {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            border-radius: 4px;
+            height: 300px;
+            overflow-y: auto;
+            font-family: monospace;
+            white-space: pre-wrap;
+        }
+        .log-sent { color: #4ade80; }
+        .log-recv { color: #60a5fa; }
+        .log-sys { color: #facc15; }
+        .log-err { color: #f87171; }
+    </style>
+</head>
+<body>
+
+    <div align="center">
+        <h2>🛠️ Nexus Chat GUI Tester</h2>
+    </div>
+
+    <div class="panel">
+        <div class="flex">
+            <div class="form-group" style="flex: 2;">
+                <label>WebSocket Server URL</label>
+                <input type="text" id="ws-url" value="ws://localhost:8080/ws">
+            </div>
+            <div class="form-group" style="flex: 1; align-self: flex-end;">
+                <button id="btn-connect" style="width: 100%;">Connect</button>
+                <button id="btn-disconnect" style="width: 100%; display: none; background-color: #f87171;">Disconnect</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="flex">
+            <div class="form-group" style="flex: 1;">
+                <label>Room Name</label>
+                <input type="text" id="room-name" value="general">
+            </div>
+            <div class="form-group" style="align-self: flex-end;">
+                <button id="btn-join" disabled>Join Room</button>
+            </div>
+            <div class="form-group" style="align-self: flex-end;">
+                <button id="btn-leave" disabled>Leave Room</button>
+            </div>
+        </div>
+
+        <div class="flex" style="margin-top: 15px;">
+            <div class="form-group" style="flex: 1;">
+                <label>Message Payload (Body)</label>
+                <input type="text" id="msg-body" placeholder="Hello everyone!">
+            </div>
+            <div class="form-group" style="align-self: flex-end;">
+                <button id="btn-send" disabled>Send Message</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <label>Live WebSocket Log</label>
+        <div id="logs"></div>
+    </div>
+
+    <script>
+        let ws = null;
+        const sentMessageIds = new Set();
+
+        const elWsUrl = document.getElementById('ws-url');
+        const elBtnConnect = document.getElementById('btn-connect');
+        const elBtnDisconnect = document.getElementById('btn-disconnect');
+        
+        const elRoomName = document.getElementById('room-name');
+        const elBtnJoin = document.getElementById('btn-join');
+        const elBtnLeave = document.getElementById('btn-leave');
+
+        const elMsgBody = document.getElementById('msg-body');
+        const elBtnSend = document.getElementById('btn-send');
+
+        const elLogs = document.getElementById('logs');
+
+        function appendLog(text, type) {
+            const div = document.createElement('div');
+            div.className = `log-${type}`;
+            const time = new Date().toLocaleTimeString();
+            div.textContent = `[${time}] ${text}`;
+            elLogs.appendChild(div);
+            elLogs.scrollTop = elLogs.scrollHeight;
+        }
+
+        function setConnectedState(isConnected) {
+            elWsUrl.disabled = isConnected;
+            elBtnConnect.style.display = isConnected ? 'none' : 'block';
+            elBtnDisconnect.style.display = isConnected ? 'block' : 'none';
+            elBtnJoin.disabled = !isConnected;
+            elBtnLeave.disabled = !isConnected;
+            elBtnSend.disabled = !isConnected;
+        }
+
+        elBtnConnect.addEventListener('click', () => {
+            const url = elWsUrl.value;
+            ws = new WebSocket(url);
+
+            ws.onopen = () => {
+                appendLog(`Connected to ${url}`, 'sys');
+                setConnectedState(true);
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.message_id && sentMessageIds.has(data.message_id)) {
+                        // Echo detected! Ignore broadcasting our own message visually.
+                        return;
+                    }
+                } catch (e) {
+                    // Not valid JSON, process normally
+                }
+                appendLog(`RECV: ${event.data}`, 'recv');
+            };
+
+            ws.onerror = (error) => {
+                appendLog(`WebSocket Error occurred.`, 'err');
+            };
+
+            ws.onclose = () => {
+                appendLog(`Disconnected from server.`, 'sys');
+                setConnectedState(false);
+                ws = null;
+            };
+        });
+
+        elBtnDisconnect.addEventListener('click', () => {
+            if (ws) ws.close();
+        });
+
+        elBtnJoin.addEventListener('click', () => {
+            const frame = { type: "join", room: elRoomName.value };
+            sendJSON(frame);
+        });
+
+        elBtnLeave.addEventListener('click', () => {
+            const frame = { type: "leave", room: elRoomName.value };
+            sendJSON(frame);
+        });
+
+        elBtnSend.addEventListener('click', () => {
+            const payloadId = crypto.randomUUID();
+            // Cache the ID we generate before sending so we can block the echo!
+            sentMessageIds.add(payloadId);
+
+            const frame = { 
+                type: "message", 
+                room: elRoomName.value, 
+                body: elMsgBody.value,
+                message_id: payloadId
+            };
+            sendJSON(frame);
+            elMsgBody.value = ''; // clear input
+        });
+
+        // Add enter key submission to the message body
+        elMsgBody.addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                if (!elBtnSend.disabled) elBtnSend.click();
+            }
+        });
+
+        elRoomName.addEventListener("keypress", function(event) {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                if (!elBtnJoin.disabled) elBtnJoin.click();
+            }
+        });
+
+        function sendJSON(obj) {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                appendLog(`Cannot send; not connected.`, 'err');
+                return;
+            }
+            const data = JSON.stringify(obj);
+            ws.send(data);
+            appendLog(`SENT: ${data}`, 'sent');
+        }
+    </script>
+</body>
+</html>

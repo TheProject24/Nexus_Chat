@@ -47,10 +47,10 @@ var Upgrader = websocket.Upgrader{
 // }
 
 type IncomingFrame struct {
-	Type 	string `json:"type"`
-	Room	string `json:"room"`
-	Body	string `json:"body"`
-	MessageID	string `json:"message_id,omitempty"`
+	Type 		string 			`json:"type"`
+	Room		string 			`json:"room"`
+	Body		json.RawMessage `json:"body"` // Supports arbitrary nested JSON objects!
+	MessageID	string 			`json:"message_id,omitempty"`
 }
 
 type ErrorResponse struct {
@@ -148,31 +148,38 @@ func (c *Client) ReadPump() {
 			slog.Info("Client mapped room entry permission", "client_id", c.ID, "room", frame.Room)
 
 		case "leave":
-			// Unregister client from the requested room.\
+			// Unregister client from the requested room.
 			delete(c.Rooms, frame.Room)
 			c.Hub.Unregister <- &ClientEvent{Client: c, Room: frame.Room}
 			slog.Info("Client revoked room entry permission", "client_id", c.ID, "room", frame.Room)
-		case "message":
-			// Re-marshal the valid frame to a byte slice for broadcasting.
+
+		case "ping":
+			c.sendPong()
+
+		default:
+			// Treat any unspecified type as a generic publish/broadcast event to the room!
+			// This makes the engine perfectly plug-and-play for custom events (e.g., "typing", "game_move").
+			if frame.Room == "" {
+				c.sendError("MISSING_ROOM", "Broadcast frames require a target room", "")
+				continue
+			}
+
 			if !c.Rooms[frame.Room] {
 				slog.Warn("Intercepted unauthorized cross-room broadcast attempt",
 					"client_id", c.ID, "attempted_room", frame.Room,
 				)
 
-				c.sendError("NOT_IN_ROOM", "Client sends message to a room they have not joined", frame.Room)
+				c.sendError("NOT_IN_ROOM", "Client attempting to broadcast to a room they have not joined", frame.Room)
 				continue
 			}
 
-			if len(frame.Body) > 2048 {
-				slog.Warn("Intecepted payload exceeding standard bounds", "client_id", c.ID, "len", len(frame.Body))
-				c.sendError("BODY_TOO_LONG", "body exceeds 2048 characeters", frame.Room)
+			if len(frame.Body) > 4096 {
+				slog.Warn("Intercepted payload exceeding standard bounds", "client_id", c.ID, "len", len(frame.Body))
+				c.sendError("BODY_TOO_LONG", "body payload byte size exceeds 4096 limitations", frame.Room)
 				continue
 			}
 
 			c.Hub.Broadcast <- &BroadcastEvent{Room: frame.Room, Payload: message}
-
-		case "ping" :
-			c.sendPong()
 		}
 	}
 }

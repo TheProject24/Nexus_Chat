@@ -1,0 +1,964 @@
+Nexus Chat — Product Requirements
+Document
+Project: Nexus Chat​
+Version: 1.0.0​
+Author: [Your Name]​
+Status: Draft​
+Last Updated: 2026-05-18​
+Target Completion: 1 Week (7 Days)
+
+Table of Contents
+1.​ Project Overview
+2.​ Goals & Non-Goals
+3.​ System Architecture
+4.​ Component Specifications
+5.​ Message Protocol
+6.​ Data Model
+7.​ API & Endpoint Specification
+8.​ Concurrency & Hub Design
+9.​ Titan KV Integration
+10.​Error Handling & Edge Cases
+11.​Testing Strategy
+12.​Delivery Plan (7-Day Schedule)
+13.​Non-Functional Requirements
+14.​Open Questions & Future Work
+
+1. Project Overview
+1.1 Summary
+Nexus Chat is a real-time, multi-room WebSocket chat server built as a systems engineering
+portfolio project. It demonstrates a production-grade event-driven architecture using two
+distinct technologies: a Go WebSocket gateway for connection handling and a custom
+Rust-based key-value store (Titan KV) as the pub/sub messaging backbone.
+The project intentionally avoids third-party messaging infrastructure (Kafka, Redis,
+RabbitMQ) — the entire pub/sub and persistence layer is owned code, built and operated by
+the developer. This is the primary portfolio differentiator.
+
+1.2 Portfolio Objectives
+●​
+●​
+●​
+●​
+●​
+
+Demonstrate idiomatic Go concurrency (goroutines, channels, Hub pattern)
+Demonstrate real-world integration of a self-built Rust system (Titan KV)
+Show understanding of WebSocket lifecycle management at scale
+Produce measurable, documentable load test results
+Ship a Dockerized, reproducible system with a single docker-compose up
+
+1.3 Stakeholders
+Role
+
+Responsibility
+
+Developer
+
+Design, build, test, document
+
+Titan KV (self-built)
+
+Pub/Sub broker, message persistence
+
+Go Gateway
+
+WebSocket connection layer, room
+management
+
+Portfolio Reviewer
+
+Evaluate architecture and code quality
+
+2. Goals & Non-Goals
+2.1 In Scope
+●​
+●​
+●​
+●​
+●​
+●​
+●​
+●​
+●​
+●​
+
+WebSocket connection handling (connect, disconnect, reconnect detection)
+Multi-room chat with named rooms (e.g. general, tech, random)
+One-to-many message broadcast within a room
+Room join and leave operations per connection
+Message history on room join (last N messages from Titan KV)
+JSON-based message framing protocol
+Graceful client disconnect and hub cleanup
+Integration with Titan KV via raw TCP (matching the nc 127.0.0.1 6379 protocol)
+Containerization (Dockerfile for Go gateway + existing Titan KV binary)
+Load testing with k6 and documented results
+
+●​ Integration tests using Go's httptest package
+
+2.2 Explicitly Out of Scope (v1.0)
+●​
+●​
+●​
+●​
+●​
+
+Authentication or user identity (no login, no JWT, no sessions)
+Direct/private messaging (1-to-1)
+Message reactions, threads, or edits
+File or media uploads
+Frontend/UI (all testing via websocat, wscat, Postman)
+
+●​ TLS/WSS (plain ws:// only for local dev)
+●​ Rate limiting (deferred to v1.1)
+
+●​ Horizontal scaling / multi-instance gateway (deferred; Titan KV pub/sub enables it
+later)
+●​ Admin or moderation tooling
+
+3. System Architecture
+3.1 High-Level Diagram
+┌────────────────────────────────────────────────────────
+──┐
+│
+Clients
+│
+│
+(websocat / wscat / k6 / Postman)
+│
+└────────────────────┬───────────────────────────────────
+──┘
+│ WebSocket (ws://)
+│ JSON frames
+▼
+┌────────────────────────────────────────────────────────
+──┐
+│
+Go WebSocket Gateway
+│
+│
+│
+│ ┌─────────────┐ ┌──────────────┐ ┌──────────────┐ │
+│ │ HTTP
+│ │ Hub
+│ │ Room Sub │ │
+│ │ Handler │──▶│ (goroutine) │◀──│ Goroutines │ │
+│ │ /ws/:room │ │
+│ │ (per room) │ │
+│ └─────────────┘ └──────┬───────┘ └──────┬───────┘ │
+│
+│
+│
+│
+│ ┌─────────────────────────────────────────────────────┐ │
+│ │
+Client Pool
+││
+│ │ Client{conn, send chan, rooms map[string]bool} │ │
+│ └─────────────────────────────────────────────────────┘ │
+└──────────────────────┬─────────────────────────────────
+──┘
+│ Raw TCP
+│ Titan KV Protocol
+▼
+┌────────────────────────────────────────────────────────
+──┐
+│
+Titan KV (Rust)
+│
+│
+│
+│ PUBLISH room:<name> <payload> → fan-out to subs
+│
+│ SUBSCRIBE room:<name>
+→ gateway listener │
+│ SET msg:<room>:<ulid> <payload> → persist message
+│
+│ GET / SCAN msg:<room>:*
+→ history retrieval │
+└────────────────────────────────────────────────────────
+──┘
+
+3.2 Data Flow — Sending a Message
+1. Client A → WS frame: {"type":"message","room":"general","body":"hello"}
+2. Go Gateway WS read pump receives frame
+3. Gateway validates JSON structure
+4. Gateway issues: PUBLISH room:general <serialized payload>
+5. Titan KV fans out to all SUBSCRIBE room:general listeners
+6. Gateway subscription goroutine for "general" wakes up
+7. Hub receives broadcast event with room="general", payload=<msg>
+8. Hub iterates rooms["general"] → finds Client A, B, C
+9. Hub pushes payload to each client's send channel
+10. Each client WS write pump delivers frame over WebSocket
+
+3.3 Data Flow — Joining a Room
+1. Client connects: ws://localhost:8080/ws
+2. Client sends: {"type":"join","room":"general"}
+3. Gateway: adds client to hub.rooms["general"]
+4. Gateway: issues SUBSCRIBE room:general on Titan KV conn (if first subscriber)
+5. Gateway: issues SCAN msg:general:* to fetch last 50 messages
+6. Gateway: delivers history batch to client
+7. Gateway: sends {"type":"system","body":"Joined #general"}
+
+4. Component Specifications
+4.1 Go WebSocket Gateway
+Language: Go 1.22+​
+Primary Dependency: github.com/gorilla/websocket​
+Responsibilities:
+●​
+●​
+●​
+●​
+●​
+●​
+
+Upgrade HTTP connections to WebSocket
+Maintain per-client goroutines (read pump + write pump)
+Own the Hub: central broker goroutine managing all shared state
+Manage Titan KV TCP connections (one persistent conn per subscribed room)
+Translate between WebSocket JSON frames and Titan KV protocol commands
+Deliver message history on room join
+
+Key Files:
+nexus-chat/
+├── cmd/
+│ └── server/
+
+│
+└── main.go
+# Entry point, HTTP server setup
+├── internal/
+│ ├── hub/
+│ │ └── hub.go
+# Hub struct, run loop, event processing
+│ ├── client/
+│ │ └── client.go
+# Client struct, read/write pumps
+│ ├── room/
+│ │ └── room.go
+# Room subscription management
+│ └── titankv/
+│
+└── client.go
+# Titan KV TCP client (PUBLISH, SUBSCRIBE, GET, SET)
+├── pkg/
+│ └── protocol/
+│
+└── message.go
+# JSON message types and framing
+├── Dockerfile
+├── docker-compose.yml
+└── README.md
+
+4.2 Titan KV (Existing — Rust)
+Role in this project: Pub/Sub broker and persistence layer​
+Interface: Raw TCP, port 6379, line-oriented text protocol (nc-compatible)​
+Commands used by the gateway:
+Command
+
+Purpose
+
+SUBSCRIBE room:<name>
+
+Gateway subscribes to a room channel
+
+PUBLISH room:<name> <payload>
+
+Gateway publishes a message to a room
+
+SET msg:<room>:<id> <payload>
+
+Persist a message
+
+GET msg:<room>:<id>
+
+Retrieve a single message
+
+SCAN msg:<room>:*
+
+Retrieve message history for a room
+
+Note: If Titan KV does not yet support SCAN, a LRANGE equivalent or a
+list-based structure (LPUSH/LRANGE msg:<room>) should be considered as an
+alternative for history.
+
+5. Message Protocol
+All WebSocket frames are UTF-8 encoded JSON. Every message has a type discriminator
+field.
+
+5.1 Client → Server Messages
+join — Join a room
+{
+"type": "join",
+"room": "general"
+}
+
+leave — Leave a room
+{
+"type": "leave",
+"room": "general"
+}
+
+message — Send a chat message
+{
+"type": "message",
+"room": "general",
+"body": "Hello, world!"
+}
+
+ping — Keepalive (optional client-side)
+{
+"type": "ping"
+}
+
+5.2 Server → Client Messages
+message — Incoming chat message
+{
+"type": "message",
+"room": "general",
+"sender": "user_a1b2",
+"body": "Hello, world!",
+"timestamp": "2026-05-18T10:30:00Z",
+"id": "01HZXYZ1234ABCDEF"
+}
+
+system — Server-generated notification
+{
+"type": "system",
+"room": "general",
+
+"body": "Joined #general"
+}
+
+history — Message history batch on join
+{
+"type": "history",
+"room": "general",
+"messages": [
+{
+"type": "message",
+"room": "general",
+"sender": "user_x9y8",
+"body": "Earlier message",
+"timestamp": "2026-05-18T09:15:00Z",
+"id": "01HZXYZ0000ABCDEF"
+}
+]
+}
+
+error — Protocol or server error
+{
+"type": "error",
+"code": "ROOM_NOT_FOUND",
+"message": "Room 'xyz' does not exist"
+}
+
+pong — Keepalive response
+{
+"type": "pong"
+}
+
+5.3 Message ID Scheme
+Message IDs use ULID format (Universally Unique Lexicographically Sortable Identifier).
+This gives:
+●​ Time-ordered sorting for free (no extra timestamp index needed)
+●​ Collision-resistant uniqueness
+●​ Works as a natural key in Titan KV: msg:general:01HZXYZ1234ABCDEF
+Go library: github.com/oklog/ulid/v2
+
+5.4 Sender Identity
+
+Since there is no authentication in v1.0, the gateway assigns each WebSocket connection a
+random short ID on connect (e.g. user_a1b2). This ID is scoped to the connection lifetime
+and reset on reconnect. It is included in all outbound message frames.
+
+6. Data Model
+6.1 In-Memory (Go Hub)
+// Hub — owns all mutable shared state
+type Hub struct {
+// room name → set of connected clients
+rooms
+map[string]map[*Client]bool
+// Events
+register chan *ClientEvent // client joins a room
+unregister chan *ClientEvent // client leaves a room or disconnects
+broadcast chan *BroadcastEvent // inbound from Titan KV subscription
+}
+// Client — one per WebSocket connection
+type Client struct {
+id string
+// random short ID e.g. "user_a1b2"
+conn *websocket.Conn
+send chan []byte
+// outbound message queue
+rooms map[string]bool
+// rooms this client is currently in
+hub *Hub
+}
+// Events
+type ClientEvent struct {
+client *Client
+room string
+}
+type BroadcastEvent struct {
+room string
+payload []byte
+}
+
+6.2 Titan KV Storage Schema
+Key Pattern
+room:<name>
+
+Value
+(pub/sub channel)
+
+Description
+Pub/sub channel per room
+
+msg:<room>:<ulid>
+
+JSON string
+
+Persisted message payload
+
+rooms
+
+comma-separated
+names
+
+Registry of known rooms (optional)
+
+History retrieval uses SCAN msg:<room>:* with a limit of 50, relying on ULID lexicographic
+ordering for chronological sort.
+
+7. API & Endpoint Specification
+7.1 HTTP Endpoints
+Method
+
+Path
+
+Description
+
+GET
+
+/ws
+
+WebSocket upgrade endpoint
+
+GET
+
+/health
+
+Health check, returns {"status":"ok"}
+
+GET
+
+/rooms
+
+List active rooms and their client counts
+
+7.2 WebSocket Endpoint: GET /ws
+●​
+●​
+●​
+●​
+●​
+●​
+●​
+
+Protocol Upgrade: HTTP/1.1 101 Switching Protocols
+Subprotocol: None (plain WebSocket)
+Frame type: Text frames only (JSON)
+Max frame size: 4096 bytes
+Read deadline: 60s (reset on each received message)
+Write deadline: 10s per write
+Ping/Pong: Server sends WebSocket-level ping every 30s; client must respond with
+pong or connection is closed
+
+7.3 Health Endpoint: GET /health
+Returns HTTP 200:
+{
+"status": "ok",
+"titan_kv": "connected",
+"active_rooms": 3,
+"active_clients": 42
+}
+
+7.4 Rooms Endpoint: GET /rooms
+
+Returns HTTP 200:
+{
+"rooms": [
+{ "name": "general", "clients": 12 },
+{ "name": "tech", "clients": 5 },
+{ "name": "random", "clients": 8 }
+]
+}
+
+8. Concurrency & Hub Design
+8.1 The Hub Pattern
+The Hub is a single goroutine that owns all shared mutable state. No mutexes are used for
+the room/client maps. All mutations are communicated via channels. This eliminates race
+conditions by design.
+┌─────────────────────┐
+register chan ────▶│
+│
+unregister chan ──▶│ Hub goroutine │──▶ client.send channels
+broadcast chan ───▶│ (single owner) │
+└─────────────────────┘
+
+8.2 Per-Client Goroutines
+Each connected client spawns exactly two goroutines:
+Goroutine
+
+Role
+
+Read pump
+
+Blocks on conn.ReadMessage(), parses JSON, routes to hub
+
+Write pump
+
+Blocks on client.send channel, writes to
+conn.WriteMessage()
+
+Total goroutines = 2 * N clients + 1 Hub + M Titan KV subscription listeners (one per active
+room).
+
+8.3 Room Subscription Goroutines
+When the first client joins a room, the gateway spawns a Titan KV subscription goroutine
+for that room:
+goroutine: titanKV.Subscribe("room:general")
+
+→ blocks, reading lines from TCP conn
+→ on message received: hub.broadcast <- BroadcastEvent{room, payload}
+
+When the last client leaves a room, the subscription goroutine is cancelled (via context
+cancellation) and the TCP subscription is torn down.
+
+8.4 Backpressure
+Each Client.send channel has a buffer of 256 messages. If the buffer is full (slow
+consumer), the client is considered dead and is forcibly disconnected. This prevents a slow
+client from blocking the hub's broadcast loop.
+select {
+case client.send <- message:
+default:
+// buffer full — drop and disconnect
+close(client.send)
+delete(hub.rooms[room], client)
+}
+
+9. Titan KV Integration
+9.1 Go TCP Client Design
+The Go gateway communicates with Titan KV using a thin TCP client that wraps a
+net.Conn and speaks the same line-delimited text protocol as nc.
+type TitanClient struct {
+conn net.Conn
+reader *bufio.Reader
+mu sync.Mutex // guards writes only; reads are single-goroutine
+}
+func (c *TitanClient) Publish(room, payload string) error
+func (c *TitanClient) Subscribe(ctx context.Context, room string, ch chan<- string) error
+func (c *TitanClient) Set(key, value string) error
+func (c *TitanClient) Get(key string) (string, error)
+func (c *TitanClient) Scan(prefix string) ([]string, error)
+
+9.2 Connection Strategy
+●​ One persistent connection for all PUBLISH, SET, GET, SCAN commands (command
+connection)
+
+●​ One connection per subscribed room for SUBSCRIBE (blocking read connections)
+●​ Connections are established at startup; fatal if Titan KV is unreachable on boot
+●​ Reconnect with exponential backoff (max 5 retries, 100ms → 3.2s)
+
+9.3 Protocol Assumptions
+Based on current Titan KV design (nc-compatible, port 6379):
+# Command format (client → Titan KV)
+PUBLISH room:general {"type":"message","body":"hello"}\n
+# Subscribe response stream (Titan KV → client, one line per published message)
+{"type":"message","body":"hello"}\n
+# SET
+SET msg:general:01HZXYZ1234 {"body":"hello","ts":"..."}\n
++OK\n
+# GET
+GET msg:general:01HZXYZ1234\n
+{"body":"hello","ts":"..."}\n
+
+Dependency: The exact Titan KV response format must be confirmed before
+Day 2. If the protocol differs (e.g. uses a Redis RESP-style format), the
+TitanClient implementation adjusts accordingly.
+
+9.4 Message Persistence Flow
+On every inbound message frame from a WebSocket client:
+1.​ Generate ULID as message ID
+2.​ Serialize full message struct to JSON
+3.​ Issue SET msg:<room>:<ulid> <json> to Titan KV (fire and forget, async)
+4.​ Issue PUBLISH room:<room> <json> to Titan KV
+Persistence is best-effort in v1.0 — a SET failure is logged but does not block delivery.
+
+10. Error Handling & Edge Cases
+10.1 Client Disconnect Scenarios
+
+Scenario
+
+Handling
+
+Clean close (client sends
+WS close frame)
+
+Read pump detects EOF, sends unregister event to
+hub, cleans up rooms
+
+Network drop (no close
+frame)
+
+Read deadline triggers conn.ReadMessage() error,
+same cleanup path
+
+Slow consumer (send buffer
+full)
+
+Hub force-closes send channel, client goroutines exit on
+next iteration
+
+Client disconnects mid-join
+
+Room state is cleaned up; Titan KV subscription remains if
+other clients are in the room
+
+10.2 Titan KV Failure Scenarios
+Scenario
+
+Handling
+
+KV unreachable at
+startup
+
+Gateway exits with fatal log; Docker healthcheck prevents traffic
+
+KV connection drops
+mid-operation
+
+Reconnect with backoff; in-flight publishes are dropped with
+error log
+
+PUBLISH fails
+
+Log error, return
+{"type":"error","code":"PUBLISH_FAILED"} to sender
+
+SUBSCRIBE
+connection drops
+
+Re-subscribe goroutine restarts automatically; brief message
+loss is acceptable in v1.0
+
+10.3 Protocol Validation Errors
+Error Code
+INVALID_JSO
+
+Trigger
+Frame cannot be parsed as JSON
+
+N
+MISSING_TYP
+
+Frame has no type field
+
+E
+UNKNOWN_TYP
+
+type is not a recognised value
+
+E
+MISSING_ROO
+M
+
+join, leave, or message frame has no room field
+
+BODY_TOO_LO
+
+body exceeds 2048 characters
+
+NG
+NOT_IN_ROOM
+
+Client sends message to a room they have not
+joined
+
+All validation errors return an error frame to the client. The connection is not closed unless
+the error is unrecoverable.
+
+11. Testing Strategy
+11.1 Unit Tests (Go)
+●​ hub_test.go — Test register, unregister, broadcast events in isolation using mock
+clients
+●​ protocol_test.go — Test JSON parsing and validation for all message types
+●​ titankv_test.go — Test TCP client command formatting and response parsing
+against a mock TCP server
+
+11.2 Integration Tests (Go httptest)
+// Spin up a real HTTP test server with a WebSocket handler
+// Connect two clients via gorilla/websocket dialer
+// Client A joins room "test"
+// Client B joins room "test"
+// Client A sends a message
+// Assert Client B receives it
+// Client A leaves
+// Assert system message delivered to B
+
+Test cases:
+●​
+●​
+●​
+●​
+●​
+
+Single client sends and receives in one room
+Two clients in the same room see each other's messages
+Two clients in different rooms do NOT see each other's messages
+Client disconnect triggers cleanup (no goroutine leak)
+History is delivered on room join
+
+11.3 Manual Testing (websocat)
+# Terminal 1 — Client A joins #general
+websocat ws://localhost:8080/ws
+{"type":"join","room":"general"}
+
+# Terminal 2 — Client B joins #general
+websocat ws://localhost:8080/ws
+{"type":"join","room":"general"}
+# Terminal 1 — Client A sends a message
+{"type":"message","room":"general","body":"anyone here?"}
+# Terminal 2 — Verify Client B receives it
+# Terminal 3 — Client C joins #random (different room)
+# Verify Terminal 3 does NOT receive messages from #general
+
+11.4 Load Testing (k6)
+// k6 script: 500 concurrent WebSocket clients, 30 second duration
+import ws from 'k6/ws';
+import { check } from 'k6';
+export let options = { vus: 500, duration: '30s' };
+export default function () {
+ws.connect('ws://localhost:8080/ws', {}, (socket) => {
+socket.on('open', () => {
+socket.send(JSON.stringify({ type: 'join', room: 'general' }));
+socket.send(JSON.stringify({ type: 'message', room: 'general', body: 'load test' }));
+});
+socket.on('message', (msg) => {
+check(msg, { 'valid json': (m) => JSON.parse(m) !== null });
+});
+socket.setTimeout(() => socket.close(), 25000);
+});
+}
+
+Target metrics to document in README:
+●​
+●​
+●​
+●​
+
+Peak concurrent connections sustained
+Message throughput (msgs/sec)
+p95 / p99 message delivery latency
+Zero goroutine leaks under load (validate with pprof)
+
+11.5 Goroutine Leak Detection
+Expose net/http/pprof on a debug port (localhost:6060). After load test:
+go tool pprof http://localhost:6060/debug/pprof/goroutine
+
+Confirm goroutine count returns to baseline after all clients disconnect.
+
+12. Delivery Plan (7-Day Schedule)
+Day 1 — Scaffold & Raw WebSocket
+●​
+●​
+●​
+●​
+●​
+
+[ ] Go module init, project directory structure
+[ ] Basic HTTP server on port 8080
+[ ] WebSocket upgrade handler at /ws
+[ ] Bare-bones client struct with read/write pumps
+[ ] Verify connection with websocat ws://localhost:8080/ws
+
+Day 2 — Titan KV Go Client
+●​
+●​
+●​
+●​
+
+[ ] Confirm Titan KV TCP protocol format (response framing)
+[ ] Implement TitanClient with Publish, Subscribe, Set, Get
+[ ] Write unit tests for TCP client against a mock server
+[ ] Manual test: PUBLISH and SUBSCRIBE working from Go code
+
+●​ [ ] Verify round-trip: publish from Go, receive in nc 127.0.0.1 6379
+
+Day 3 — Hub Pattern & Room Management
+●​
+●​
+●​
+●​
+
+[ ] Implement Hub struct with register, unregister, broadcast channels
+[ ] Hub run loop (single goroutine, no mutexes on shared maps)
+[ ] Room-aware client tracking (hub.rooms[name])
+[ ] Room subscription goroutine (one per active room, backed by Titan KV
+SUBSCRIBE)
+
+●​ [ ] join and leave message handling end-to-end
+
+Day 4 — Full Message Flow & Persistence
+●​ [ ] Inbound message → PUBLISH to Titan KV → subscription goroutine → Hub →
+WebSocket fan-out
+●​ [ ] Message persistence: SET msg:<room>:<ulid> on every inbound message
+●​ [ ] History delivery on join: SCAN + parse + send as history frame
+●​ [ ] Error frames for all validation failures
+●​ [ ] Graceful disconnect cleanup (read deadline, buffer-full eviction)
+
+Day 5 — Testing & Edge Cases
+●​ [ ] Go integration tests with httptest (multi-client, multi-room scenarios)
+●​ [ ] Manual websocat testing: 3-terminal session, cross-room isolation verified
+
+●​ [ ] Goroutine leak test: connect 50 clients, disconnect all, confirm count returns to
+baseline
+●​ [ ] Fix all edge cases identified in testing
+
+Day 6 — Load Testing & Containerization
+●​ [ ] Write k6 load test script
+●​ [ ] Run 500 VU, 30s load test; record metrics
+●​ [ ] Dockerfile for Go gateway (multi-stage build, scratch or distroless final image)
+●​ [ ] docker-compose.yml wiring Go gateway + Titan KV
+●​ [ ] GET /health and GET /rooms endpoints implemented
+●​ [ ] Validate docker-compose up works end-to-end from cold start
+
+Day 7 — Documentation & Polish
+●​ [ ] README.md with: architecture diagram, design decisions, Titan KV integration
+story
+●​ [ ] Document Hub pattern rationale (channels over mutexes)
+●​ [ ] Document backpressure strategy
+●​ [ ] Add k6 load test results section with numbers
+●​ [ ] Add CONTRIBUTING.md / DEVELOPMENT.md with local setup instructions
+●​ [ ] Final code review pass: error handling, log levels, no hardcoded values
+●​ [ ] Tag v1.0.0 release on Git
+
+13. Non-Functional Requirements
+13.1 Performance Targets
+Metric
+
+Target
+
+Concurrent WebSocket
+connections
+
+≥ 500 (single
+instance)
+
+Message throughput
+
+≥ 1,000 msgs/sec
+
+p95 message delivery latency
+
+< 10ms (localhost)
+
+Memory usage at 500 clients
+
+< 100MB
+
+Cold start time
+
+< 2 seconds
+
+13.2 Reliability
+●​ Zero message loss when all clients are connected and consuming
+●​ Graceful handling of Titan KV connection drops without gateway crash
+
+●​ No goroutine leaks — confirmed by pprof after load test
+
+13.3 Observability
+●​ Structured logging via log/slog (Go 1.21+ stdlib) with levels: DEBUG, INFO,
+WARN, ERROR
+●​ Log fields on every connection event: client ID, room, event type, timestamp
+●​ pprof debug endpoint on localhost:6060 (not exposed in production Docker)
+
+13.4 Build & Deployment
+●​ Single docker-compose up starts the full system
+●​ Go gateway built with CGO_ENABLED=0 for a fully static binary
+●​ No runtime dependencies beyond the binary and a running Titan KV instance
+●​ Environment variable configuration (no config files required):
+Variable
+
+Default
+
+Description
+
+PORT
+
+8080
+
+Gateway HTTP listen port
+
+TITAN_KV_ADDR
+
+127.0.0.1:63
+
+Titan KV TCP address
+
+79
+MAX_HISTORY
+
+50
+
+Messages to load on room join
+
+SEND_BUFFER_SI
+
+256
+
+Per-client outbound channel buffer
+
+info
+
+Logging verbosity
+
+ZE
+LOG_LEVEL
+
+14. Open Questions & Future Work
+14.1 Open Questions (Resolve Before Day 2)
+1.​ Titan KV response framing — Does SUBSCRIBE push one JSON line per
+message? Is there a response prefix (e.g. *message\r\n)? Confirm against the
+Rust source or by testing with nc.
+2.​ Titan KV SCAN support — Does Titan KV support key prefix scanning for history
+retrieval? If not, a LPUSH/LRANGE list approach should be used instead.
+3.​ Multi-room per client — Is a single WebSocket client allowed to be in multiple
+rooms simultaneously? Decided: yes, tracked via client.rooms
+map[string]bool. If this adds too much Day 3 complexity, simplify to single active
+room per connection.
+
+14.2 v1.1 Backlog
+●​
+●​
+●​
+●​
+●​
+
+Rate limiting (token bucket per client, implemented in Go)
+User display names (optional nickname sent on connect)
+Room creation and deletion via API
+TLS / WSS support
+Horizontal gateway scaling (Titan KV pub/sub already enables this — add a load
+balancer)
+●​ Prometheus metrics endpoint (/metrics)
+●​ Persistent user identity (connection tokens, no full auth)
+
+14.3 Titan KV Enhancements (Future)
+●​ Native Go client library for Titan KV (instead of raw TCP)
+●​ TTL support for auto-expiring old messages
+●​ Atomic GETSET for deduplication
+
+This document is the single source of truth for the Nexus Chat v1.0 build. All implementation
+decisions should reference or update this PRD.
+
+
