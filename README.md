@@ -44,23 +44,6 @@ What is important to know before running it:
 └── prd.txt                     # Product requirements draft
 ```
 
-## Architecture
-
-```mermaid
-graph TD
-    A[WebSocket Client] -->|JSON frames| B[/ws]
-    B --> C[Client ReadPump]
-    C --> D[Hub.Register / Hub.Unregister / Hub.Broadcast]
-    D --> E[(Redis-compatible backend)]
-    E --> F[Room subscriber goroutine]
-    F --> G[Hub.TitanMessages]
-    G --> H[Client WritePump]
-    H --> A
-
-    I[/health] --> D
-    J[/rooms] --> D
-```
-
 ## Runtime Behavior
 
 ### Connection Model
